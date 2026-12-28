@@ -1,0 +1,39 @@
+name: Reloj de los avisos
+# Pide una lectura de los avisos y, unos 50 minutos después, arranca la vuelta siguiente. No depende del horario de
+# GitHub (que se salta horas) ni de ningún ordenador encendido.
+#   - La espera es el temporizador del entorno «cada-hora» (Settings > Environments): no ocupa ninguna máquina.
+#   - Solo puede haber una vuelta en marcha y otra en reserva. Si la que está en marcha falla, entra la reserva.
+#   - El horario de abajo pone la reserva y vuelve a arrancar el reloj si se para del todo.
+# Para pararlo: Actions > Reloj de los avisos > «...» > Disable workflow, y cancelar la vuelta en marcha.
+on:
+  schedule:
+    - cron: '23 */2 * * *'
+  workflow_dispatch:
+permissions:
+  actions: write
+concurrency:
+  group: reloj-avisos
+  cancel-in-progress: false
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+jobs:
+  leer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Pedir la lectura
+        run: |
+          for i in 1 2 3 4; do gh workflow run avisos.yml --ref "$GITHUB_REF_NAME" && exit 0; sleep $((i * 15)); done; exit 1
+  siguiente:
+    needs: leer
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: cada-hora
+      deployment: false
+    steps:
+      - name: Arrancar la vuelta siguiente
+        run: |
+          for i in 1 2 3 4 5 6; do gh workflow run reloj.yml --ref "$GITHUB_REF_NAME" && exit 0; sleep $((i * 20)); done; exit 1
