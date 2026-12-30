@@ -1,0 +1,42 @@
+name: Alarma de terranava.org
+# Revisa la web cada 50 minutos: portada, mapa, avisos y una ficha. Si algo falla tres veces seguidas, la vuelta
+# termina en error y GitHub manda un correo. Lo que mira en detalle está en el secreto ALARMA.
+#   - La espera es el temporizador del entorno «cada-hora» (Settings > Environments): no ocupa ninguna máquina.
+#   - Cada ejecución encadena un día de revisiones. El horario de abajo deja otra en reserva, que entra cuando la
+#     primera acaba o falla. No la arranca el reloj de los avisos porque sus vueltas no mandan correo a nadie.
+# Para pararla: Actions > Alarma de terranava.org > «...» > Disable workflow, y cancelar la que esté en marcha.
+on:
+  schedule:
+    - cron: '7,37 * * * *'
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: alarma
+  cancel-in-progress: false
+jobs:
+  ahora:
+    name: Primera revisión
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps: &revisar
+      - name: Revisar la web
+        shell: bash
+        env:
+          ALARMA: ${{ secrets.ALARMA }}
+        run: |
+          test -n "$ALARMA"
+          base64 -d <<< "$ALARMA" > alarma.py
+          python3 alarma.py
+  despues:
+    name: Revisión
+    needs: ahora
+    strategy:
+      max-parallel: 1
+      matrix:
+        vuelta: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: cada-hora
+      deployment: false
+    steps: *revisar
