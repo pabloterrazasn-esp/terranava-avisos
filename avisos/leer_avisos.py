@@ -7,6 +7,7 @@ en un municipio. TerraNava NO emite alertas: solo ordena las oficiales y enlaza 
 Reglas:
   - un poblado se asigna solo si su nombre es el de un municipio del departamento o está en la lista revisada LUGARES;
     si no, queda en «sin_ubicar»: nunca se adivina;
+  - si el nombre se repite en el departamento (SOLO_EN_RIO), además debe coincidir el río;
   - si la descarga o la lectura falla, el programa termina con error y no pisa el archivo anterior;
   - que un municipio no aparezca NO significa que no haya riesgo.
 
@@ -41,6 +42,39 @@ LUGARES = {
                    "san german": "yapacani", "santa rosa del sara": "santa rosa", "hardeman": "san pedro",
                    "bulo bulo": "Cochabamba/entre rios"},
     "Tarija": {"ibibobo": "villa montes", "salinas": "entre rios", "los naranjos": "entre rios"},
+}
+# 50 poblados revisados el 30-12-2026, con la capa de comunidades del SENAMHI, los asientos electorales del OEP y OpenStreetMap.
+REVISADOS_2026_12 = {
+    "Beni": {"gundonovia": "loreto", "el peru": "santa ana", "san lorenzo de moxos": "san ignacio", "san pablo": "san andres",
+             "santa ana de yacuma": "santa ana", "camiaco": "loreto"},
+    "Chuquisaca": {"puente chaunaca": "sucre", "wancarani": "azurduy", "duraznal": "azurduy", "palca grande": "camargo",
+                   "surima": "sucre"},
+    "Cochabamba": {"puerto san francisco": "villa tunari", "san cristobal": "villa tunari", "incacasani": "cocapata",
+                   "maravillas": "cocapata", "villa el carmen": "cocapata", "puerto grethel": "Santa Cruz/yapacani"},
+    "La Paz": {"plan autopista": "nuestra senora de la paz", "cahua": "nuestra senora de la paz",
+               "apana": "nuestra senora de la paz", "farinas": "nuestra senora de la paz", "chima": "tipuani",
+               "bartolo": "tipuani", "angosto quercano": "mapiri", "palomar": "mecapaca", "huayhuasi": "mecapaca",
+               "huayhuasi comunidades": "mecapaca", "aruntaya": "nuestra senora de la paz"},
+    "Oruro": {"centro berlin": "escara", "puente aroma": "toledo", "santuario quillacas": "santuario de quillacas"},
+    "Pando": {"soverania bella vista": "filadelfia", "soberania bella vista": "filadelfia", "teduzara": "santa rosa",
+              "victoria": "puerto rico", "chive": "filadelfia"},
+    "Potosí": {"chuquiago": "tupiza", "yura": "tioc jatun ayllu yura", "san pablo de lipez": "san pablo"},
+    "Santa Cruz": {"san juan campo victoria": "yapacani", "avaroa molle": "yapacani", "villa rosario": "yapacani",
+                   "la angostura": "el torno", "juntas": "gutierrez autonomia indigena kereimba iyaambae"},
+    "Tarija": {"san mateo": "tarija", "monte sur": "tarija", "san telmo": "padcaya", "san josesito": "entre rios",
+               "los pozos": "bermejo", "la esmeralda": "villa montes", "la victoria": "villa montes", "el molino": "el puente"},
+}
+for _dep, _lugares in REVISADOS_2026_12.items():
+    LUGARES.setdefault(_dep, {}).update(_lugares)
+# Nombres que se repiten dentro del departamento: solo se ubican si el aviso nombra también este río.
+SOLO_EN_RIO = {
+    "Beni": {"gundonovia": "isiboro", "san pablo": "san pablo"},
+    "Chuquisaca": {"duraznal": "pilcomayo"},
+    "Cochabamba": {"san cristobal": "isiboro"},
+    "La Paz": {"huayhuasi": "la paz", "huayhuasi comunidades": "la paz"},
+    "Potosí": {"yura": "yura"},
+    "Santa Cruz": {"villa rosario": "ichilo"},
+    "Tarija": {"la victoria": "pilcomayo"},
 }
 
 
@@ -126,13 +160,18 @@ class Ubicador:
         for dep, d in LUGARES.items():
             for lugar, destino in d.items():
                 assert len(self.nombres.get(self._clave(dep, destino), ())) == 1, (dep, lugar, destino)
+        for dep, d in SOLO_EN_RIO.items():
+            assert set(d) <= set(LUGARES.get(dep, {})), (dep, d)
 
     @staticmethod
     def _clave(dep, destino):
         return tuple(destino.split("/")) if "/" in destino else (dep, destino)
 
-    def ubicar(self, dep, pobl):
+    def ubicar(self, dep, pobl, rio=""):
         n = norm(pobl)
+        cauce = SOLO_EN_RIO.get(dep, {}).get(n)
+        if cauce and not re.search(rf"\b{cauce}\b", norm(rio)):
+            return None
         c = self.nombres.get(self._clave(dep, LUGARES.get(dep, {}).get(n, n)), ())
         return next(iter(c)) if len(c) == 1 else None
 
@@ -144,7 +183,7 @@ def armar(avisos, textos, ub):
         for dep, rio, pobl in tramos(textos[a["id"]]):
             t = {"departamento": dep, "rio": rio, "poblados": pobl, "municipios": []}
             for p in pobl:
-                tid = ub.ubicar(dep, p)
+                tid = ub.ubicar(dep, p, rio)
                 if tid is None:
                     a["sin_ubicar"].append({"poblado": p, "departamento": dep, "rio": rio}); continue
                 if tid not in t["municipios"]:
