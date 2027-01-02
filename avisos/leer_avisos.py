@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Avisos hidrológicos oficiales del SENAMHI, relacionados con los municipios que nombran.
 
-Lee la tabla pública https://senamhi.gob.bo/alertas2.php y los PDF que enlaza, extrae río y poblados y ubica cada poblado
+Lee la tabla pública https://senamhi.gob.bo/alertas2.php, la lista de avisos vigentes de la portada del SENAMHI (la tabla
+se vacía al cambiar de mes o de año aunque queden avisos en vigor) y los PDF de cada aviso, extrae río y poblados y ubica cada poblado
 en un municipio. TerraNava NO emite alertas: solo ordena las oficiales y enlaza el original.
 
 Reglas:
@@ -21,6 +22,8 @@ from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parents[1]
 TABLA = "https://senamhi.gob.bo/alertas2.php"
+VIGENTES = "https://senamhi.gob.bo/api/alertas/active-hydro-alerts"
+COLORES = {11: "AMARILLO", 12: "NARANJA", 13: "ROJO"}      # los mismos códigos que usa la portada del SENAMHI
 PDF = "https://senamhi.gob.bo/pdf_alertas/alerta_{}.pdf"
 BOLIVIA = dt.timezone(dt.timedelta(hours=-4))
 NIVELES = {"AMARILLO": 1, "NARANJA": 2, "ROJO": 3}
@@ -97,6 +100,8 @@ def bajar(url):
 def leer_tabla(html):
     filas = re.findall(r"<td>(\d{4}-\d\d-\d\d [\d:]+)</td>\s*<td>([\d-]+)</td>\s*<td>([\d-]+)</td>\s*<td>([^<]+)</td>\s*"
                        r"<td>([^<]*)</td>.*?alerta_(\d+)\.pdf", html, re.S)
+    if not filas and "No se emitieron avisos" in html:
+        return []
     if not filas:
         raise SystemExit("La tabla del SENAMHI no se pudo leer (¿cambió la página?). No se escribe nada.")
     avisos = []
@@ -104,10 +109,32 @@ def leer_tabla(html):
         nivel = nivel.strip().upper()
         if nivel not in NIVELES:
             raise SystemExit(f"Nivel desconocido «{nivel}» en el aviso {n}. No se escribe nada.")
-        num = re.search(r"N\W*\s*([\d/]+)", titulo)
-        avisos.append({"id": int(n), "numero": num.group(1) if num else titulo.strip(), "nivel": nivel, "publicado": pub,
-                       "inicio": ini, "fin": fin, "pdf": PDF.format(n)})
+        avisos.append(aviso(n, titulo, nivel, pub, ini, fin))
     return avisos
+
+
+def aviso(n, titulo, nivel, pub, ini, fin):
+    num = re.search(r"N\W*\s*([\d/]+)", titulo)
+    return {"id": int(n), "numero": num.group(1) if num else titulo.strip(), "nivel": nivel, "publicado": pub,
+            "inicio": ini, "fin": fin, "pdf": PDF.format(n)}
+
+
+def leer_vigentes(crudo):
+    """Avisos en vigor según la portada del SENAMHI. Si el formato cambia, se detiene: no se adivina."""
+    try:
+        d = json.loads(crudo)
+        lista = d["data"]["data"]
+        if d["success"] is not True or d["data"]["success"] is not True or len(lista) != d["data"]["total"]:
+            raise ValueError("respuesta incompleta")
+        return [aviso(a["id"], a["titulo"], COLORES[int(a["color"])], a["hora"], a["fecha"], a["fechaf"]) for a in lista]
+    except (ValueError, KeyError, TypeError) as e:
+        raise SystemExit(f"La lista de avisos vigentes del SENAMHI no se pudo leer ({e!r}). No se escribe nada.")
+
+
+def unir(tabla, vigentes):
+    """Todos los de la tabla más los vigentes que la tabla ya no enseña."""
+    ids = {a["id"] for a in tabla}
+    return sorted(tabla + [a for a in vigentes if a["id"] not in ids], key=lambda a: a["publicado"], reverse=True)
 
 
 MEMBRETE = re.compile(r"MINISTERIO|SERVICIO NACIONAL DE|Calle Reyes|E-mail|La Paz\s*[–-]\s*Bolivia|^\s*SENAMHI,|DIRECCI[ÓO]N DE HIDRO|"
@@ -205,7 +232,7 @@ def main():
     o = ap.parse_args()
     cache = Path(o.cache); cache.mkdir(parents=True, exist_ok=True)
     ahora = dt.datetime.now(BOLIVIA); hoy = ahora.date().isoformat()
-    tabla = leer_tabla(bajar(TABLA).decode("utf-8", "ignore"))
+    tabla = unir(leer_tabla(bajar(TABLA).decode("utf-8", "ignore")), leer_vigentes(bajar(VIGENTES)))
     avisos = tabla if o.todos else [a for a in tabla if a["inicio"] <= hoy <= a["fin"]]
 
     def texto(a):
@@ -225,7 +252,7 @@ def main():
         textos = dict(ex.map(texto, avisos))
     muni = armar(avisos, textos, Ubicador())
     sal = {"consultado": ahora.isoformat(timespec="minutes"), "fuente": "SENAMHI Bolivia", "fuente_url": TABLA,
-           "ultimo_aviso_publicado": max(a["publicado"] for a in tabla),
+           "ultimo_aviso_publicado": max((a["publicado"] for a in tabla), default=None),
            "aviso": "TerraNava no emite alertas. Que un municipio no figure no significa que no haya riesgo. Vale siempre el PDF oficial.",
            "avisos": avisos, "municipios": dict(sorted(muni.items()))}
     tmp = Path(o.salida + ".tmp"); tmp.write_text(json.dumps(sal, ensure_ascii=False, indent=1)); tmp.rename(o.salida)

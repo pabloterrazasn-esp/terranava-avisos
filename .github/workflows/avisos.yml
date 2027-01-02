@@ -1,6 +1,6 @@
 name: Avisos hidrológicos del SENAMHI
 # Lee los avisos cada hora y deja el resultado en la rama «avisos» (un solo commit).
-# Si el SENAMHI no responde, reintenta y conserva la última lectura; solo marca error si esta pasa de 6 horas.
+# Si el SENAMHI no responde, reintenta y conserva la última lectura, sin marcar error: del correo se encarga la alarma.
 on:
   schedule:
     # GitHub retrasa o se salta algunas horas: tres intentos por hora; si ya hay una lectura reciente, no se consulta al SENAMHI.
